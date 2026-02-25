@@ -39,10 +39,22 @@
     - 15.6 [Measurement Tools](#156-measurement-tools)
     - 15.7 [ClipStyler — Styled Clipping](#157-clipstyler--styled-clipping)
     - 15.8 [Civil Engineering Tools](#158-civil-engineering-tools)
-16. [Integrating with Firebase](#16-integrating-with-firebase)
-17. [Disposing & Memory Management](#17-disposing--memory-management)
-18. [Updating to Future Versions](#18-updating-to-future-versions)
-19. [Troubleshooting & Common Pitfalls](#19-troubleshooting--common-pitfalls)
+16. [Additional Core Components](#16-additional-core-components)
+    - 16.1 [Views — 2D Section Management](#161-views--2d-section-management)
+    - 16.2 [ShadowedScene — Efficient Shadows](#162-shadowedscene--efficient-shadows)
+    - 16.3 [FastModelPickers — GPU-Based Picking](#163-fastmodelpickers--gpu-based-picking)
+    - 16.4 [ConfigManager — Centralized Configuration](#164-configmanager--centralized-configuration)
+    - 16.5 [Disposer — Safe Memory Cleanup](#165-disposer--safe-memory-cleanup)
+    - 16.6 [BoundingBoxer — Bounding Box Utilities](#166-boundingboxer--bounding-box-utilities)
+    - 16.7 [ItemsFinder — Query-Based Item Search](#167-itemsfinder--query-based-item-search)
+    - 16.8 [MeasurementUtils — Measurement Helpers](#168-measurementutils--measurement-helpers)
+    - 16.9 [BCFTopics — BIM Collaboration Format](#169-bcftopics--bim-collaboration-format)
+    - 16.10 [IDSSpecifications — Information Delivery Specs](#1610-idsspecifications--information-delivery-specs)
+17. [Integrating with Firebase](#17-integrating-with-firebase)
+18. [Disposing & Memory Management](#18-disposing--memory-management)
+19. [Updating to Future Versions](#19-updating-to-future-versions)
+20. [Troubleshooting & Common Pitfalls](#20-troubleshooting--common-pitfalls)
+21. [Complete Component Catalog](#21-complete-component-catalog)
 
 ---
 
@@ -419,7 +431,7 @@ const response = await fetch("/models/building.frag");
 const buffer = await response.arrayBuffer();
 const model = await fragments.core.load(buffer, { modelId: "my-building" });
 
-// Load from Firebase Storage (see Section 16)
+// Load from Firebase Storage (see Section 17)
 ```
 
 ### 6.3 Loading IFC Files (On-the-fly Conversion)
@@ -491,7 +503,7 @@ const model = fragments.list.get("my-building");
 if (model) {
   const buffer = await model.getBuffer(false);
   // Upload `buffer` (ArrayBuffer) to Firebase Storage
-  // See Section 16 for Firebase integration
+  // See Section 17 for Firebase integration
 }
 ```
 
@@ -863,49 +875,82 @@ world.renderer.needsUpdate = true; // Trigger a manual render
 
 ### 15.2 Highlighter — Selection & Highlighting
 
-The `Highlighter` component handles fragment selection and color highlighting:
+The `Highlighter` component handles fragment selection and color highlighting.
+
+**Important**: Before using the Highlighter, a `Raycaster` must be initialized for the target world:
 
 ```typescript
+// Initialize the raycaster for the world first
+components.get(OBC.Raycasters).get(world);
+
+// Get the Highlighter
 const highlighter = components.get(OBCF.Highlighter);
 
-// Set up with a world
-highlighter.setup({ world });
+// Set up with a world and optional select material definition
+highlighter.setup({
+  world,
+  selectMaterialDefinition: {
+    color: new THREE.Color("#BCF124"),
+    renderedFaces: 0, // FRAGS.RenderedFaces.TWO (both sides)
+    opacity: 1,
+    transparent: false,
+  },
+});
+```
 
-// Configure styles (color definitions for different selection types)
+**Adding custom highlight styles:**
+
+```typescript
+// Create custom highlight styles (in addition to the built-in "select" style)
 highlighter.styles.set("hover", {
   color: new THREE.Color("#ffffff"),
   opacity: 0.5,
   transparent: true,
-  renderedFaces: 1, // FRAGS.RenderedFaces.ONE
+  renderedFaces: 0, // FRAGS.RenderedFaces.TWO
 });
 
-// Auto-highlight on click is enabled by default
-// Configure the select style:
-highlighter.config.selectMaterialDefinition = {
-  color: new THREE.Color("#BCF124"),
-  renderedFaces: 1,
+highlighter.styles.set("Red", {
+  color: new THREE.Color("red"),
   opacity: 1,
   transparent: false,
-};
+  renderedFaces: 0,
+});
+```
 
-// Listen for selection events
-highlighter.events["select"].onHighlight.add((selection) => {
-  console.log("Selected items:", selection);
-  // selection is a ModelIdMap: { [modelId]: Set<number> }
+**Listening for selection events:**
+
+```typescript
+// The built-in "select" type activates on user clicks
+highlighter.events.select.onHighlight.add(async (modelIdMap) => {
+  console.log("Selected items:", modelIdMap);
+  // modelIdMap is a ModelIdMap: { [modelId]: Set<number> }
 });
 
-highlighter.events["select"].onClear.add((clearedItems) => {
-  console.log("Selection cleared:", clearedItems);
+highlighter.events.select.onClear.add(() => {
+  console.log("Selection cleared");
 });
+```
 
-// Highlight specific items programmatically
+**Programmatic highlighting:**
+
+```typescript
+// Highlight specific items by ID
 await highlighter.highlightByID("select", {
   "model-id": new Set([101, 102]),
 });
 
-// Clear selection
-await highlighter.clear("select");
+// Highlight using a custom style
+await highlighter.highlightByID("Red", {
+  "model-id": new Set([201, 202]),
+});
 
+// Clear a specific style
+await highlighter.clear("select");
+```
+
+**Configuration options:**
+
+```typescript
 // Multi-select behavior
 highlighter.multiple = "ctrlKey";  // Hold Ctrl for multi-select (default)
 highlighter.multiple = "shiftKey"; // Hold Shift for multi-select
@@ -919,7 +964,12 @@ highlighter.zoomFactor = 1.5;
 highlighter.selectable["select"] = {
   "model-id": new Set([101, 102, 103]),
 };
+
+// Auto-toggle: deselect when clicking already-selected items
+highlighter.autoToggle.add("select");
 ```
+
+**Note**: Selection highlighting takes visual precedence over custom styles. Multiple custom highlighters can coexist for different use cases.
 
 ### 15.3 Outliner — Outline Effects
 
@@ -1057,7 +1107,279 @@ const crossSection = components.get(OBCF.CivilCrossSectionNavigator);
 
 ---
 
-## 16. Integrating with Firebase
+## 16. Additional Core Components
+
+### 16.1 Views — 2D Section Management
+
+The `Views` component manages 2D section views (floor plans, elevations) derived from the 3D model. It creates clipping-plane-based sections and switches the camera to an orthographic 2D mode.
+
+```typescript
+const views = components.get(OBC.Views);
+views.world = world;
+
+// Create views from IFC building storeys (floor plans)
+const floorPlanViews = await views.createFromIfcStoreys({
+  offset: 0.25,          // Offset above storey elevation
+  world,                 // Target world
+  storeyNames: [/01/],   // Optional: filter by name regex
+});
+
+// Create elevation views (front, back, left, right)
+const elevationViews = views.createElevations({
+  combine: true,         // Combine all models into one bounding box
+  world,
+});
+
+// Create a manual view from a normal and point
+const customView = views.create(
+  new THREE.Vector3(0, -1, 0),  // Normal
+  new THREE.Vector3(0, 5, 0),   // Point
+  { id: "Level 1", world },
+);
+
+// Open a view (switches camera to 2D orthographic)
+views.open("Level 1");
+
+// Close a view (restores default camera)
+views.close("Level 1");
+
+// Check if any views are open
+if (views.hasOpenViews) { /* ... */ }
+```
+
+### 16.2 ShadowedScene — Efficient Shadows
+
+`ShadowedScene` extends `SimpleScene` with optimized shadow casting based on camera distance:
+
+```typescript
+const world = worlds.create<
+  OBC.ShadowedScene,
+  OBC.OrthoPerspectiveCamera,
+  OBC.SimpleRenderer
+>();
+
+world.scene = new OBC.ShadowedScene(components);
+world.renderer = new OBC.SimpleRenderer(components, container);
+world.camera = new OBC.OrthoPerspectiveCamera(components);
+
+// Setup must be called after world assignment
+world.scene.setup({
+  // Inherited from SimpleScene
+  backgroundColor: new THREE.Color(0x202932),
+  // Shadow-specific options
+  shadows: {
+    cascade: 1,          // Number of shadow cascades (currently only 1 supported)
+    resolution: 512,     // Shadow map resolution
+  },
+});
+
+// Enable/disable shadows
+world.scene.shadowsEnabled = true;
+
+// Adjust shadow bias to prevent stripe artifacts
+world.scene.bias = -0.005;
+world.scene.autoBias = true; // Auto-set bias based on distance
+
+// Update shadows (call when camera moves)
+await world.scene.updateShadows();
+```
+
+### 16.3 FastModelPickers — GPU-Based Picking
+
+GPU-accelerated model picking that uses color-coding on an offscreen render for fast item identification:
+
+```typescript
+const pickers = components.get(OBC.FastModelPickers);
+const picker = pickers.get(world);
+
+// Use the picker for fast ID-based picking (no raycasting needed)
+// This is significantly faster than raycasting for large models
+```
+
+### 16.4 ConfigManager — Centralized Configuration
+
+Manages configuration for all configurable components centrally:
+
+```typescript
+const configManager = components.get(OBC.ConfigManager);
+
+// Access all registered configurations
+for (const [id, configurator] of configManager.list) {
+  console.log(`Config ${id}:`, configurator);
+}
+```
+
+### 16.5 Disposer — Safe Memory Cleanup
+
+A utility component for safely destroying Three.js objects:
+
+```typescript
+const disposer = components.get(OBC.Disposer);
+
+// Destroy a mesh (removes from parent, disposes geometry and materials)
+disposer.destroy(mesh);
+
+// Destroy with options
+disposer.destroy(mesh, true);        // Also dispose materials
+disposer.destroy(mesh, true, true);  // Also recursively dispose children
+
+// Dispose just a geometry (handles BVH cleanup too)
+disposer.disposeGeometry(geometry);
+```
+
+### 16.6 BoundingBoxer — Bounding Box Utilities
+
+Computes bounding boxes for fragment models and items:
+
+```typescript
+const boxer = components.get(OBC.BoundingBoxer);
+
+// Add bounding boxes from all models
+boxer.addFromModels();
+
+// Add from specific models
+boxer.addFromModels([/school/]);
+
+// Add from a ModelIdMap (specific items)
+await boxer.addFromModelIdMap({
+  "model-id": new Set([101, 102]),
+});
+
+// Get the combined bounding box
+const box = boxer.get();
+console.log("Min:", box.min, "Max:", box.max);
+
+// Get the center of a ModelIdMap
+const center = await boxer.getCenter({
+  "model-id": new Set([101, 102]),
+});
+
+// Get camera orientation for viewing from a direction
+const { position, target } = await boxer.getCameraOrientation("front", 1.5);
+await world.camera.controls.setLookAt(
+  position.x, position.y, position.z,
+  target.x, target.y, target.z,
+);
+
+// Clean up
+boxer.list.clear();
+```
+
+### 16.7 ItemsFinder — Query-Based Item Search
+
+Executes structured queries to find BIM items matching specific criteria:
+
+```typescript
+const finder = components.get(OBC.ItemsFinder);
+
+// Create a named query
+finder.create("First Floor Walls", [
+  {
+    categories: [/WALL/],
+    relation: {
+      name: "ContainedInStructure",
+      query: {
+        categories: [/STOREY/],
+        attributes: { queries: [{ name: /Name/, value: /01/ }] },
+      },
+    },
+  },
+]);
+
+// Execute a query directly
+const result = await finder.getItems(
+  [{ categories: [/SLAB/] }],
+  { aggregation: "exclusive" },
+);
+// result is a ModelIdMap
+
+// Auto-create queries from all IFC categories with geometry
+const categories = await finder.addFromCategories();
+
+// Serialize/deserialize queries (for Firebase storage)
+const exported = finder.export();
+// Save `exported` to Firebase...
+// Later, restore:
+finder.import(savedData);
+```
+
+### 16.8 MeasurementUtils — Measurement Helpers
+
+Low-level measurement utilities used by the front-end measurement components:
+
+```typescript
+const measureUtils = components.get(OBC.MeasurementUtils);
+
+// Calculate volume of specific items
+const volume = await measureUtils.getItemsVolume({
+  "model-id": new Set([101, 102]),
+});
+console.log("Volume:", volume, "m³");
+
+// Convert units
+const cmValue = OBC.MeasurementUtils.convertUnits(1.5, "m", "cm"); // 150
+const sqft = OBC.MeasurementUtils.convertUnits(10, "m2", "cm2");   // 100000
+
+// Static utility: distance from point to line
+const dist = OBC.MeasurementUtils.distanceFromPointToLine(
+  point, lineStart, lineEnd, true,
+);
+```
+
+### 16.9 BCFTopics — BIM Collaboration Format
+
+Manages BCF (Building Collaboration Format) topics for issue tracking, comments, and viewpoints:
+
+```typescript
+const bcfTopics = components.get(OBC.BCFTopics);
+
+// Configure BCF settings
+bcfTopics.setup({
+  author: "user@example.com",
+  version: "2.1",
+  types: new Set(["Clash", "Issue", "Request"]),
+  statuses: new Set(["Active", "In Progress", "Done"]),
+  priorities: new Set(["Minor", "Normal", "Major", "Critical"]),
+});
+
+// Create a topic
+const topic = bcfTopics.create({
+  title: "Structural clash detected",
+  type: "Clash",
+  status: "Active",
+  priority: "Major",
+});
+
+// Import BCF file (ZIP)
+const bcfFile = new Uint8Array(/* BCF ZIP bytes */);
+await bcfTopics.import(bcfFile);
+
+// Export BCF file
+const bcfZip = await bcfTopics.export();
+```
+
+### 16.10 IDSSpecifications — Information Delivery Specs
+
+Manages IDS (Information Delivery Specification) data for model validation:
+
+```typescript
+const ids = components.get(OBC.IDSSpecifications);
+
+// Import IDS from XML
+const idsXml = "..."; // IDS XML string
+ids.import(idsXml);
+
+// Check model against specifications
+for (const [name, spec] of ids.list) {
+  const result = await spec.check();
+  const { pass, fail } = ids.getModelIdMap(result);
+  console.log(`${name}: ${Object.keys(pass).length} passing, ${Object.keys(fail).length} failing`);
+}
+```
+
+---
+
+## 17. Integrating with Firebase
 
 ### Storing Fragments Models
 
@@ -1200,7 +1522,7 @@ function deserializeModelIdMap(data: Record<string, number[]>): OBC.ModelIdMap {
 
 ---
 
-## 17. Disposing & Memory Management
+## 18. Disposing & Memory Management
 
 Three.js requires manual memory management. The library provides disposal mechanisms:
 
@@ -1238,7 +1560,7 @@ useEffect(() => {
 
 ---
 
-## 18. Updating to Future Versions
+## 19. Updating to Future Versions
 
 ### Step-by-step upgrade process
 
@@ -1304,7 +1626,7 @@ For production stability, pin exact versions in `package.json`:
 
 ---
 
-## 19. Troubleshooting & Common Pitfalls
+## 20. Troubleshooting & Common Pitfalls
 
 ### "FragmentsManager not initialized. Call init() first."
 
@@ -1366,3 +1688,101 @@ The `PostproductionRenderer` must be assigned to the world before the camera:
 world.renderer = new OBCF.PostproductionRenderer(components, container);
 world.camera = new OBC.OrthoPerspectiveCamera(components); // After renderer
 ```
+
+---
+
+## 21. Complete Component Catalog
+
+Below is the full list of every component in the library (v3.3.x), organized by package and category. Use `components.get(ComponentClass)` to access any of them.
+
+### `@thatopen/components` (Core Package)
+
+#### Core Category
+
+| # | Component | UUID | Description | How to Use |
+|---|-----------|------|-------------|------------|
+| 1 | **Worlds** | `fdb61dc4-2ec1-4966-b83d-54ea795fad4a` | Manages all 3D worlds (scene + camera + renderer). Creates, tracks, and disposes worlds. | `components.get(OBC.Worlds)` then `worlds.create<Scene, Camera, Renderer>()` |
+| 2 | **Clipper** | `66290bc5-18c4-4cd1-9379-2e17a0617611` | Creates, deletes, and manages interactive clipping planes in the 3D scene. | `components.get(OBC.Clipper)` then `clipper.create(world)` |
+| 3 | **ConfigManager** | `b8c764e0-6b24-4e77-9a32-35fa728ee5b4` | Central manager for all component configurations. Stores `Configurator` instances. | `components.get(OBC.ConfigManager)` — mostly used internally by configurable components |
+| 4 | **Disposer** | `76e9cd8e-ad8f-4753-9ef6-cbc60f7247fe` | Safely destroys Three.js objects (meshes, geometries, materials) to prevent memory leaks. | `components.get(OBC.Disposer)` then `disposer.destroy(object)` |
+| 5 | **FastModelPickers** | `4a82430c-7ff2-49ea-9401-60807502dad6` | GPU-accelerated model picking using color-coded offscreen rendering. One picker per world. | `components.get(OBC.FastModelPickers)` then `pickers.get(world)` |
+| 6 | **Grids** | `d1e814d5-b81c-4452-87a2-f039375e0489` | Creates and manages reference grids. One grid per world, auto-disposed with the world. | `components.get(OBC.Grids)` then `grids.create(world)` |
+| 7 | **Raycasters** | `d5d8bdf0-db25-4952-b951-b643af207ace` | Manages raycasters for mouse-based picking. One raycaster per world, auto-disposed. | `components.get(OBC.Raycasters)` then `raycasters.get(world)` |
+| 8 | **Viewpoints** | `ee867824-a796-408d-8aa0-4e5962a83c66` | Manages BCF-compliant camera viewpoints. Create, apply, and serialize viewpoints. | `components.get(OBC.Viewpoints)` then `viewpoints.create()` |
+| 9 | **Views** | `fb22f1f5-6598-4664-a11d-de8963ae420f` | Manages 2D section views (floor plans, elevations). Creates views from IFC storeys or bounding boxes. | `components.get(OBC.Views)` then `views.createFromIfcStoreys()` |
+
+#### Fragments Category
+
+| # | Component | UUID | Description | How to Use |
+|---|-----------|------|-------------|------------|
+| 10 | **FragmentsManager** | `fef46874-46a3-461b-8c44-2922ab77c806` | Central component for loading, managing, and querying Fragments models. The core of all model operations. | `components.get(OBC.FragmentsManager)` then `fragments.init(workerUrl)` |
+| 11 | **IfcLoader** | `a659add7-1418-4771-a0d6-7d4d438e4624` | Converts IFC files into the Fragments format. Wraps web-ifc for parsing. | `components.get(OBC.IfcLoader)` then `await ifcLoader.setup()` and `await ifcLoader.load(buffer)` |
+| 12 | **Classifier** | `e25a7f3c-46c4-4a14-9d3d-5115f24ebeb7` | Groups BIM items by category, storey, model, or custom criteria. Supports static and dynamic groups. | `components.get(OBC.Classifier)` then `await classifier.byCategory()` |
+| 13 | **Hider** | `dd9ccf2d-8a21-4821-b7f6-2949add16a29` | Controls visibility of fragment elements. Show, hide, isolate, or toggle items. | `components.get(OBC.Hider)` then `await hider.set(false, modelIdMap)` |
+| 14 | **ItemsFinder** | `0da7ad77-f734-42ca-942f-a074adfd1e3a` | Executes structured queries to find items by category, attributes, and relations. Serializable for storage. | `components.get(OBC.ItemsFinder)` then `finder.create("name", queries)` |
+| 15 | **BoundingBoxer** | `d1444724-dba6-4cdd-a0c7-68ee1450d166` | Computes bounding boxes from fragment models/items. Useful for camera fitting and orientation. | `components.get(OBC.BoundingBoxer)` then `boxer.addFromModels()` and `boxer.get()` |
+
+#### Measurement Category
+
+| # | Component | UUID | Description | How to Use |
+|---|-----------|------|-------------|------------|
+| 16 | **MeasurementUtils** | `267ca032-672f-4cb0-afa9-d24e904f39d6` | Low-level utilities for volume calculation, unit conversion, and point-to-line distance. | `components.get(OBC.MeasurementUtils)` then `await utils.getItemsVolume(map)` |
+
+#### OpenBIM Category
+
+| # | Component | UUID | Description | How to Use |
+|---|-----------|------|-------------|------------|
+| 17 | **BCFTopics** | `de977976-e4f6-4e4f-a01a-204727839802` | Manages BCF (Building Collaboration Format) topics for issue tracking, comments, and viewpoints. Import/export BCF ZIP files. | `components.get(OBC.BCFTopics)` then `bcfTopics.setup()` and `bcfTopics.create()` |
+| 18 | **IDSSpecifications** | `9f0b9f78-9b2e-481a-b766-2fbfd01f342c` | Manages IDS (Information Delivery Specification) for model validation. Import IDS XML, run checks. | `components.get(OBC.IDSSpecifications)` then `ids.import(xml)` and `spec.check()` |
+
+#### Scene Types (not singleton components, instantiated per-world)
+
+| Class | Description | How to Use |
+|-------|-------------|------------|
+| **SimpleScene** | Basic Three.js scene with configurable ambient + directional lighting. | `world.scene = new OBC.SimpleScene(components)` then `world.scene.setup()` |
+| **ShadowedScene** | Extends SimpleScene with efficient cascade shadow mapping. | `world.scene = new OBC.ShadowedScene(components)` then `world.scene.setup({ shadows: { cascade: 1, resolution: 512 } })` |
+| **SimpleCamera** | Camera with orbit controls via `camera-controls`. | `world.camera = new OBC.SimpleCamera(components)` |
+| **OrthoPerspectiveCamera** | Extends SimpleCamera with ortho/perspective toggle, first-person mode, and plan mode. | `world.camera = new OBC.OrthoPerspectiveCamera(components)` |
+| **SimpleRenderer** | Basic WebGL renderer. | `world.renderer = new OBC.SimpleRenderer(components, container)` |
+
+---
+
+### `@thatopen/components-front` (Front Package)
+
+#### Core Category
+
+| # | Component | UUID | Description | How to Use |
+|---|-----------|------|-------------|------------|
+| 19 | **ClipStyler** | `24dfc306-a3c4-410f-8071-babc4afa5e4d` | Adds styled edges and fills to clipping planes for architectural section drawings. | `components.get(OBCF.ClipStyler)` then `clipStyler.world = world` |
+| 20 | **Marker** | `4079eb91-79b0-4ede-bcf2-15b837129236` | Creates 2D HTML markers in 3D space with automatic clustering. Supports static and dynamic markers. | `components.get(OBCF.Marker)` then `marker.create(world, element, position)` |
+
+#### Fragments Category
+
+| # | Component | UUID | Description | How to Use |
+|---|-----------|------|-------------|------------|
+| 21 | **Highlighter** | `cb8a76f2-654a-4b50-80c6-66fd83cafd77` | Selection and color-based highlighting of fragment items. Built-in click-to-select, custom styles. | `components.get(OBCF.Highlighter)` then `highlighter.setup({ world })` |
+| 22 | **Hoverer** | `26fbd870-b1b2-4b71-b747-4063d484de1b` | Mouse hover effects with animated transparent overlays on BIM elements. | `components.get(OBCF.Hoverer)` then `hoverer.world = world; hoverer.enabled = true` |
+| 23 | **Mesher** | `ab45d0a7-feea-4afc-927c-80832dae76dd` | Creates THREE.Mesh objects from fragment data. Used internally by Outliner and Hoverer for visual effects. | `components.get(OBCF.Mesher)` then `await mesher.get(modelIdMap)` |
+| 24 | **Outliner** | `2fd3bcc5-b3b6-4ded-9f64-f47a02854a10` | Colored outline effect around selected fragments. Requires PostproductionRenderer. | `components.get(OBCF.Outliner)` then `outliner.world = world; outliner.enabled = true` |
+
+#### Measurement Category
+
+| # | Component | UUID | Description | How to Use |
+|---|-----------|------|-------------|------------|
+| 25 | **LengthMeasurement** | `2f9bcacf-18a9-4be6-a293-e898eae64ea1` | Measures distances between 2 points in 3D. Supports free and edge-snapping modes. | `components.get(OBCF.LengthMeasurement)` then set `world` and `enabled = true` |
+| 26 | **AreaMeasurement** | `09b78c1f-0ff1-4630-a818-ceda3d878c75` | Measures surface areas by clicking polygon vertices. Supports free, square, and face modes. | `components.get(OBCF.AreaMeasurement)` then set `world` and `enabled = true` |
+| 27 | **AngleMeasurement** | `2c88a142-2378-422e-b26a-bb2710841813` | Measures angles between 3 points and displays a visual arc with the numeric value. | `components.get(OBCF.AngleMeasurement)` then set `world` and `enabled = true` |
+| 28 | **VolumeMeasurement** | `01f885ab-ec4e-4e6c-a853-9dfc0d6766ed` | Measures volumes of BIM elements and displays a 3D symbol with the numeric value. | `components.get(OBCF.VolumeMeasurement)` then set `world` and `enabled = true` |
+
+#### Civil Engineering Category
+
+| # | Component | UUID | Description | How to Use |
+|---|-----------|------|-------------|------------|
+| 29 | **CivilNavigators** | `0a59c09e-2b49-474a-9320-99f51f40f182` | Navigates and visualizes civil engineering alignment data (roads, railways) in 3D. | `components.get(OBCF.CivilNavigators)` |
+| 30 | **CivilCrossSectionNavigator** | `96b2c87e-d90b-4639-8257-8f01136fe324` | Navigates and visualizes cross sections of civil engineering models. | `components.get(OBCF.CivilCrossSectionNavigator)` |
+
+#### Renderer Types (not singleton components, instantiated per-world)
+
+| Class | Description | How to Use |
+|-------|-------------|------------|
+| **PostproductionRenderer** | Extends SimpleRenderer with post-processing (outlines, AO, gloss, SMAA). Required for Outliner. | `world.renderer = new OBCF.PostproductionRenderer(components, container)` |

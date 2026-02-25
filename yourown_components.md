@@ -7,28 +7,29 @@
 ## Table of Contents
 
 1. [Component Architecture Overview](#1-component-architecture-overview)
-2. [Step-by-Step: Creating a Custom Component](#2-step-by-step-creating-a-custom-component)
-3. [The UUID Requirement](#3-the-uuid-requirement)
-4. [Implementing Interfaces](#4-implementing-interfaces)
-   - 4.1 [Disposable](#41-disposable)
-   - 4.2 [Updateable](#42-updateable)
-   - 4.3 [Configurable](#43-configurable)
-   - 4.4 [Hideable](#44-hideable)
-   - 4.5 [Createable](#45-createable)
-   - 4.6 [Resizeable](#46-resizeable)
-   - 4.7 [Serializable](#47-serializable)
-   - 4.8 [Eventable](#48-eventable)
-5. [Event System Usage](#5-event-system-usage)
-6. [Working with Worlds](#6-working-with-worlds)
-7. [Working with Fragments & ModelIdMap](#7-working-with-fragments--modelidmap)
-8. [Working with the Raycaster](#8-working-with-the-raycaster)
-9. [DOM Event Management Pattern](#9-dom-event-management-pattern)
-10. [Configuration Management](#10-configuration-management)
-11. [Complete Example: Custom Selection Info Panel Component](#11-complete-example-custom-selection-info-panel-component)
-12. [Complete Example: Custom Annotation Component](#12-complete-example-custom-annotation-component)
-13. [Restrictions & Rules](#13-restrictions--rules)
-14. [Testing Your Component](#14-testing-your-component)
-15. [Publishing as a Separate Package](#15-publishing-as-a-separate-package)
+2. [Clean Components Guide (Official Conventions)](#2-clean-components-guide-official-conventions)
+3. [Step-by-Step: Creating a Custom Component](#3-step-by-step-creating-a-custom-component)
+4. [The UUID Requirement](#4-the-uuid-requirement)
+5. [Implementing Interfaces](#5-implementing-interfaces)
+   - 5.1 [Disposable](#51-disposable)
+   - 5.2 [Updateable](#52-updateable)
+   - 5.3 [Configurable](#53-configurable)
+   - 5.4 [Hideable](#54-hideable)
+   - 5.5 [Createable](#55-createable)
+   - 5.6 [Resizeable](#56-resizeable)
+   - 5.7 [Serializable](#57-serializable)
+   - 5.8 [Eventable](#58-eventable)
+6. [Event System Usage](#6-event-system-usage)
+7. [Working with Worlds](#7-working-with-worlds)
+8. [Working with Fragments & ModelIdMap](#8-working-with-fragments--modelidmap)
+9. [Working with the Raycaster](#9-working-with-the-raycaster)
+10. [DOM Event Management Pattern](#10-dom-event-management-pattern)
+11. [Configuration Management](#11-configuration-management)
+12. [Complete Example: Custom Selection Info Panel Component](#12-complete-example-custom-selection-info-panel-component)
+13. [Complete Example: Custom Annotation Component](#13-complete-example-custom-annotation-component)
+14. [Restrictions & Rules](#14-restrictions--rules)
+15. [Testing Your Component](#15-testing-your-component)
+16. [Publishing as a Separate Package](#16-publishing-as-a-separate-package)
 
 ---
 
@@ -51,7 +52,114 @@ Base (abstract)
 
 ---
 
-## 2. Step-by-Step: Creating a Custom Component
+## 2. Clean Components Guide (Official Conventions)
+
+These conventions are derived from the [official clean components guide](https://docs.thatopen.com/components/clean-components-guide) and are followed throughout the library.
+
+### File Structure
+
+```
+MyComponent/
+  index.ts          ← Primary file, contains the class extending Component
+  src/
+    index.ts        ← Re-exports all supporting files
+    helper.ts       ← Supporting classes, utilities
+    types.ts        ← Interfaces and type definitions
+```
+
+- Name the primary file `index.ts` and store it in a folder matching the component name.
+- Use a `src` subfolder for supporting files with its own `index.ts` for exports.
+
+### TypeScript Conventions
+
+1. **Single Responsibility**: Each component should do one thing well.
+2. **Private member prefix**: Always prefix private members with underscore: `_customProperty`, `_internalMap`.
+3. **Avoid `!` operator**: Never use the non-null assertion operator. Use `?` optional chaining or create getters that throw descriptive errors:
+   ```typescript
+   // BAD
+   this._world!.scene.three.add(mesh);
+
+   // GOOD
+   private get world() {
+     if (!this._world) {
+       throw new Error("MyComponent: world must be set before use.");
+     }
+     return this._world;
+   }
+   ```
+4. **Minimize `any`**: Use proper generics and type narrowing. If `any` is unavoidable, add a comment explaining why.
+5. **Declare private properties before constructor**: Not within the constructor body.
+   ```typescript
+   // GOOD
+   private _enabled = false;
+   private _world: OBC.World | null = null;
+
+   constructor(components: OBC.Components) {
+     super(components);
+     // ...
+   }
+   ```
+6. **Events are `readonly`**: Always declare events as `readonly` and initialize them directly:
+   ```typescript
+   readonly onDisposed = new OBC.Event<string>();
+   readonly onItemCreated = new OBC.Event<MyItem>();
+   ```
+7. **Implement interfaces for uniformity**: Use `Disposable`, `Hideable`, `Createable`, etc. to ensure your component follows expected patterns.
+
+### Memory Management (Critical)
+
+This is the most important rule. Memory leaks in 3D applications cause performance degradation and crashes — especially in SPAs (Single Page Applications) like React apps.
+
+**You must handle three categories of cleanup in `dispose()`:**
+
+1. **Three.js Objects & Materials**: Use Three.js's built-in `dispose()` method or the library's `Disposer` component. Clear arrays afterward.
+   ```typescript
+   // Using the Disposer component
+   const disposer = this.components.get(OBC.Disposer);
+   disposer.destroy(this._mesh, true, true);
+
+   // Manual disposal
+   this._geometry.dispose();
+   this._material.dispose();
+   this._meshes = [];
+   ```
+
+2. **Event Listeners**: Remove all listeners added to DOM elements or `window`. Store handler references as arrow functions so they can be removed by reference.
+   ```typescript
+   // Store as arrow function property (not method)
+   private _onClick = () => { /* ... */ };
+
+   // Remove in dispose
+   container.removeEventListener("click", this._onClick);
+   ```
+
+3. **Large Data Structures**: Reset data-heavy arrays, maps, and objects to empty values to expedite garbage collection.
+   ```typescript
+   this._largeDataMap.clear();
+   this._itemsArray = [];
+   this._cachedResults = {};
+   ```
+
+### Documentation Conventions
+
+- Avoid referencing specific code details in instructional text. Write documentation that remains valid even after code updates.
+- Write "add the following code" rather than "call `scene.add()`" — this makes docs resilient to API changes.
+
+### Component Logic vs UI
+
+- Keep components decoupled from UI logic. A component should provide data and events; the UI layer (React, Vue, etc.) consumes them.
+- Never put DOM manipulation inside a core component — that belongs in `@thatopen/components-front` or your UI layer.
+
+### Language Support
+
+TypeScript is **recommended** but not required. JavaScript versions of components are identical minus type annotations. However, using TypeScript gives you:
+- IDE autocompletion and TSDoc documentation
+- Compile-time type checking for UUID, event types, and interface compliance
+- Better maintainability and refactoring support
+
+---
+
+## 3. Step-by-Step: Creating a Custom Component
 
 Here is the minimal skeleton for a custom component:
 
@@ -94,7 +202,7 @@ myComponent.enabled = true;
 
 ---
 
-## 3. The UUID Requirement
+## 4. The UUID Requirement
 
 Every component **must** have a `static readonly uuid` property. This UUID:
 
@@ -124,11 +232,11 @@ components.add(existingUuid, newInstance);
 
 ---
 
-## 4. Implementing Interfaces
+## 5. Implementing Interfaces
 
 Components gain capabilities by implementing interfaces. The `Base` class provides runtime checks for each interface.
 
-### 4.1 Disposable
+### 5.1 Disposable
 
 **When to implement**: Always. Every component should clean up after itself.
 
@@ -180,7 +288,7 @@ export class MyComponent extends OBC.Component implements OBC.Disposable {
 
 **Disposal order matters**: `onDisposed` should be triggered last so that external listeners (like `Components.list` cleanup) can still reference the component.
 
-### 4.2 Updateable
+### 5.2 Updateable
 
 **When to implement**: When your component needs to run logic every frame (animation, continuous checks, etc.)
 
@@ -228,7 +336,7 @@ export class AnimatedComponent
 
 **Important**: The `Components` animation loop only calls `update()` if both `component.enabled === true` AND the component passes the `isUpdateable()` check. The check looks for `onAfterUpdate`, `onBeforeUpdate`, and `update` in the instance.
 
-### 4.3 Configurable
+### 5.3 Configurable
 
 **When to implement**: When your component has settings that can be changed at runtime.
 
@@ -280,7 +388,7 @@ export class ConfigurableComponent
 }
 ```
 
-### 4.4 Hideable
+### 5.4 Hideable
 
 **When to implement**: When your component has a visual representation that can be toggled.
 
@@ -321,7 +429,7 @@ export class VisualComponent
 }
 ```
 
-### 4.5 Createable
+### 5.5 Createable
 
 **When to implement**: When your component creates/destroys instances of something (like clipping planes, annotations, measurements).
 
@@ -365,7 +473,7 @@ export class AnnotationComponent
 }
 ```
 
-### 4.6 Resizeable
+### 5.6 Resizeable
 
 **When to implement**: When your component has dimensions that can change (custom renderers, viewports).
 
@@ -404,7 +512,7 @@ export class ResizeableComponent
 }
 ```
 
-### 4.7 Serializable
+### 5.7 Serializable
 
 **When to implement**: When your component's state needs to be saved/loaded (e.g., to/from Firebase).
 
@@ -463,7 +571,7 @@ export class SerializableAnnotations
 }
 ```
 
-### 4.8 Eventable
+### 5.8 Eventable
 
 **When to implement**: When your component has multiple event groups that should be managed (toggled/reset) together.
 
@@ -501,7 +609,7 @@ export class EventableComponent
 
 ---
 
-## 5. Event System Usage
+## 6. Event System Usage
 
 ### Creating Events
 
@@ -551,7 +659,7 @@ this.onItemSelected.trigger({ modelId: "abc", localId: 42 });
 
 ---
 
-## 6. Working with Worlds
+## 7. Working with Worlds
 
 Many components need a reference to a `World`. Follow this pattern:
 
@@ -620,7 +728,7 @@ export class WorldAwareComponent extends OBC.Component implements OBC.Disposable
 
 ---
 
-## 7. Working with Fragments & ModelIdMap
+## 8. Working with Fragments & ModelIdMap
 
 The `ModelIdMap` type is the universal way to reference BIM elements:
 
@@ -694,7 +802,7 @@ export class MyFragmentComponent extends OBC.Component implements OBC.Disposable
 
 ---
 
-## 8. Working with the Raycaster
+## 9. Working with the Raycaster
 
 Use the `Raycasters` component to perform picking in your component:
 
@@ -735,7 +843,7 @@ async pickFragment(world: OBC.World) {
 
 ---
 
-## 9. DOM Event Management Pattern
+## 10. DOM Event Management Pattern
 
 When your component attaches DOM events, always follow this pattern to prevent leaks:
 
@@ -815,7 +923,7 @@ export class DOMComponent extends OBC.Component implements OBC.Disposable {
 
 ---
 
-## 10. Configuration Management
+## 11. Configuration Management
 
 For components with rich configuration, use the `ConfigManager` pattern from the library:
 
@@ -881,7 +989,7 @@ export class MyConfigurableComponent
 
 ---
 
-## 11. Complete Example: Custom Selection Info Panel Component
+## 12. Complete Example: Custom Selection Info Panel Component
 
 This component listens to the `Highlighter` selection events and exposes selected item data:
 
@@ -996,7 +1104,7 @@ useEffect(() => {
 
 ---
 
-## 12. Complete Example: Custom Annotation Component
+## 13. Complete Example: Custom Annotation Component
 
 A component that places 3D annotations on BIM models:
 
@@ -1184,7 +1292,7 @@ annotations.delete("annotation-0");
 
 ---
 
-## 13. Restrictions & Rules
+## 14. Restrictions & Rules
 
 ### MUST follow
 
@@ -1262,7 +1370,7 @@ annotations.delete("annotation-0");
 
 ---
 
-## 14. Testing Your Component
+## 15. Testing Your Component
 
 The library uses Jest for testing. Create a test file alongside your component:
 
@@ -1319,7 +1427,7 @@ describe("MyComponent", () => {
 
 ---
 
-## 15. Publishing as a Separate Package
+## 16. Publishing as a Separate Package
 
 If you want to distribute your custom component as an npm package:
 
