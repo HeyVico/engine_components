@@ -68,11 +68,13 @@ export class ClipEdges implements OBC.Disposable {
   }
 
   private setupEvents() {
-    const clipStyler = this._components.get(ClipStyler);
-
-    // If the styler doesn't have the styleName, do not add it
-    this.items.guard = (_, { style: styleName }) =>
-      !!clipStyler.styles.get(styleName);
+    // If the styler doesn't have the styleName, do not add it.
+    // Look up ClipStyler dynamically to avoid holding a stale reference
+    // if the component is disposed and re-created.
+    this.items.guard = (_, { style: styleName }) => {
+      const clipStyler = this._components.get(ClipStyler);
+      return !!clipStyler.styles.get(styleName);
+    };
 
     this.items.onItemSet.add(({ value }) => {
       const { style: styleName, data } = value;
@@ -196,11 +198,11 @@ export class ClipEdges implements OBC.Disposable {
       for (const [modelId, localIds] of Object.entries(modelIdMap)) {
         const model = fragments.list.get(modelId);
         if (!model) continue;
-        this.updateMeshes(modelId, styleName, [...localIds]);
+        await this.updateMeshes(modelId, styleName, [...localIds]);
       }
     } else {
       for (const [modelId] of fragments.list) {
-        this.updateMeshes(modelId, styleName);
+        await this.updateMeshes(modelId, styleName);
       }
     }
   }
@@ -215,7 +217,7 @@ export class ClipEdges implements OBC.Disposable {
   async update(groups?: string[]) {
     for (const [group, { data, style: styleName }] of this.items) {
       if (groups && !groups.includes(group)) continue;
-      this.create(styleName, data);
+      await this.create(styleName, data);
     }
   }
 
